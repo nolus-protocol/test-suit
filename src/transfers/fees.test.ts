@@ -12,8 +12,9 @@ import {
   NATIVE_MINIMAL_DENOM,
   VALIDATOR_PART,
 } from '../util/utils';
+import { runOrSkip } from '../util/testingRules';
 
-describe.skip('Fee tests', () => {
+runOrSkip(process.env.TEST_TRANSFER as string)('Fee tests', () => {
   let user1Wallet: NolusWallet;
   let user2Wallet: NolusWallet;
   let fee: any;
