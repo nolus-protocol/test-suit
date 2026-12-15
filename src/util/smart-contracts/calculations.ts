@@ -68,7 +68,7 @@ export function calcBorrowedAmountLTD(
   downpayment: number,
   ltd: number,
 ): number {
-  return downpayment * (ltd / 1000);
+  return (downpayment * ltd) / 1000;
 }
 
 export function calcQuoteAnnualInterestRate( // permille
