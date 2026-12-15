@@ -6,9 +6,14 @@ import NODE_ENDPOINT, {
   getUser1Wallet,
 } from '../util/clients';
 import { sendInitExecuteFeeTokens } from '../util/transfer';
-import { restoreLeaserConfig } from '../util/smart-contracts/actions/borrower';
+import {
+  getLoanConfig,
+  restoreLeaserConfig,
+  restoreLoanConfig,
+} from '../util/smart-contracts/actions/borrower';
 import { runOrSkip } from '../util/testingRules';
-import { configLeasesMsg, LeaseConfig, Leaser } from '../util/contracts';
+import { configLeasesMsg, Leaser } from '../util/contracts';
+import type { LeaseConfig, LoanConfig } from '../util/contracts';
 
 const maybe = runOrSkip(process.env.TEST_BORROWER as string);
 
@@ -17,6 +22,7 @@ maybe('Borrower tests - Permissions', () => {
   let unauthorizedWallet: NolusWallet;
   let leaserInstance: Leaser;
   let leaseConfigBefore: LeaseConfig;
+  let loanConfigBefore: LoanConfig;
   const leaserContractAddress = process.env.LEASER_ADDRESS as string;
 
   beforeAll(async () => {
@@ -30,15 +36,23 @@ maybe('Borrower tests - Permissions', () => {
 
     leaseConfigBefore = (await leaserInstance.getLeaserConfig()).config
       .lease_config;
+    loanConfigBefore = await getLoanConfig(leaserInstance);
   });
 
   afterAll(async () => {
+    const leaseAdminWallet = await getLeaseAdminWallet();
+
     const restored = await restoreLeaserConfig(
-      await getLeaseAdminWallet(),
+      leaseAdminWallet,
       leaseConfigBefore,
+    );
+    const restoredLoans = await restoreLoanConfig(
+      leaseAdminWallet,
+      loanConfigBefore,
     );
 
     expect(restored).toBe(false);
+    expect(restoredLoans).toBe(false);
   });
 
   test('migrate msg should only be exec via proposal', async () => {
@@ -153,6 +167,26 @@ maybe('Borrower tests - Permissions', () => {
       );
 
     await expect(broadcastTx).rejects.toThrow(/^.*Unauthorized access.*/);
+  });
+
+  // Sends the current loan configuration back unchanged, so even an unexpected success leaves the
+  // shared leaser as it was.
+  test('config loans msg should only be exec by the lease admin', async () => {
+    await sendInitExecuteFeeTokens(
+      userWithBalanceWallet,
+      unauthorizedWallet.address as string,
+    );
+
+    const broadcastTx = () =>
+      leaserInstance.configLoans(
+        unauthorizedWallet,
+        loanConfigBefore,
+        customFees.configs,
+      );
+
+    await expect(broadcastTx).rejects.toThrow(/^.*Unauthorized access.*/);
+
+    expect(await getLoanConfig(leaserInstance)).toEqual(loanConfigBefore);
   });
 
   test('change lease admin msg should only be exec by the current admin', async () => {
