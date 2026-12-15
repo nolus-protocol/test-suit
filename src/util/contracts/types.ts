@@ -140,10 +140,9 @@ export interface PositionSpec {
   min_transaction: Coin;
 }
 
-/** `lease::api::limits::MaxSlippages` — all four legs, not just `liquidation`. */
+/** `lease::api::limits::MaxSlippages` — all three legs, not just `liquidation`. */
 export interface MaxSlippages {
   open: Permille;
-  repay: Permille;
   close: Permille;
   liquidation: Permille;
 }
@@ -157,6 +156,13 @@ export interface LeaseConfig {
   position_spec: PositionSpec;
   due_period: DurationNanos;
   max_slippages: MaxSlippages;
+}
+
+/** `leaser::msg::LoanConfig` — the payload of `ExecuteMsg::ConfigLoans`. */
+export interface LoanConfig {
+  interest_rate_margin: Permille;
+  position_spec: PositionSpec;
+  due_period: DurationNanos;
 }
 
 /**
@@ -176,6 +182,8 @@ export interface LeaserConfigInfo {
   remote_lease_controller: string;
   expected_instance_ordinal: number;
   lease_config: LeaseConfig;
+  /** Absent while lending is off: the leaser then refuses every loan quote and open. */
+  loan_config?: LoanConfig;
 }
 
 /** `leaser::msg::ConfigResponse`. */
@@ -191,7 +199,18 @@ export interface LeaseApply {
   annual_interest_rate_margin: Permille;
 }
 
+/** `leaser::msg::LoanQuoteResponse`. Both coins are in the LPN. */
+export interface LoanQuote {
+  collateral_value: Coin;
+  borrow: Coin;
+  annual_interest_rate: Permille;
+  annual_interest_rate_margin: Permille;
+}
+
 // ---------------------------------------------------------------- lease state
+
+/** `lease::api::query::PositionKind` — what the `Kind` query answers. */
+export type PositionKind = 'lease' | 'loan';
 
 /**
  * `platform::remote::Account` — a `struct Account(String)` newtype, so the remote-chain address
@@ -205,13 +224,6 @@ export type OpeningTrx =
   | { transfer_out: { remote_lease: RemoteAccount } }
   | { buy_asset: { remote_lease: RemoteAccount } };
 
-/** `lease::api::query::opened::RepayTrx`. */
-export type RepayTrx =
-  | 'transfer_out'
-  | 'swap'
-  | 'transfer_in_init'
-  | 'transfer_in_finish';
-
 /** `lease::api::query::opened::PositionCloseTrx`. */
 export type PositionCloseTrx =
   | 'swap'
@@ -223,7 +235,6 @@ export type LiquidationCause = 'overdue' | 'liability';
 
 /** `lease::api::query::opened::OngoingTrx`. */
 export type OpenedOngoingTrx =
-  | { repayment: { payment: Coin; in_progress: RepayTrx } }
   | {
       liquidation: {
         liquidation: Coin;
@@ -248,13 +259,25 @@ export interface ClosePolicy {
 /** `lease::api::query::paid::ClosingTrx`. */
 export type PaidClosingTrx = 'transfer_in_init' | 'transfer_in_finish';
 
-/** `StateResponse::Opening`. */
+type OpeningLoanTrx =
+  | 'open_lease'
+  | { transfer_out: { remote_lease: RemoteAccount } };
+
+/** `StateResponse::OpeningLease`. */
 export interface OpeningLeaseInfo {
   currency: string;
   downpayment: Coin;
   loan: Coin;
   loan_interest_rate: Permille;
   in_progress: OpeningTrx;
+}
+
+interface OpeningLoanInfo {
+  collateral: Coin;
+  // The principal the customer is paid, in the LPN.
+  loan: Coin;
+  loan_interest_rate: Permille;
+  in_progress: OpeningLoanTrx;
 }
 
 /**
@@ -293,7 +316,8 @@ export interface OpenFailedLeaseInfo {
  * `liquidated` are unit variants, so they answer `[]` rather than an object.
  */
 export interface LeaseStatus {
-  opening?: OpeningLeaseInfo;
+  opening_lease?: OpeningLeaseInfo;
+  opening_loan?: OpeningLoanInfo;
   opened?: OpenedLeaseInfo;
   paid?: PaidLeaseInfo;
   closing?: [];

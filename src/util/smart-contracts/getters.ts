@@ -8,6 +8,8 @@ import {
   Oracle,
   findTickersByGroup,
 } from '../contracts';
+import type { Lease, OpenedLeaseInfo } from '../contracts';
+import type { NolusWallet } from '../nolus';
 import { registeredMints } from '../solray';
 import { undefinedHandler } from '../utils';
 
@@ -194,4 +196,28 @@ export function getLeaseObligations(
   return includePrincipal
     ? interest + +leaseState.principal_due.amount
     : interest;
+}
+
+export async function balanceOf(
+  wallet: NolusWallet,
+  denom: string,
+): Promise<bigint> {
+  return BigInt(
+    (await wallet.getBalance(wallet.address as string, denom)).amount,
+  );
+}
+
+/** The position's `opened` state; throws, naming the actual state, when it is not open. */
+export async function openedLoan(
+  leaseInstance: Lease,
+): Promise<OpenedLeaseInfo> {
+  const state = await leaseInstance.getLeaseStatus();
+
+  if (!state.opened) {
+    throw new Error(
+      `The loan is not open. Its state is ${JSON.stringify(state)}.`,
+    );
+  }
+
+  return state.opened;
 }

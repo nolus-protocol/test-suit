@@ -62,7 +62,7 @@ npx jest --runInBand <path-under-src>          # reads .env; TEST_ENV_FILE overr
 
 | Path | Purpose |
 |---|---|
-| `src/<domain>/*.test.ts` | Test suites grouped by protocol area (borrower, oracle, lender, staking, transfers, treasury, vesting, profit, reserve, timealarms, admin) |
+| `src/<domain>/*.test.ts` | Test suites grouped by protocol area (borrower — leases and loans, oracle, lender, staking, transfers, treasury, vesting, profit, reserve, timealarms, admin) |
 | `src/util/` | Shared test helpers and chain utilities |
 | `src/preflight/` | The run's own gate rather than protocol tests. Excluded from every ordinary run and reached only by `preflight.sh` |
 | `src/setup.ts` | jest `setupFiles`: loads the env file per worker |
@@ -132,6 +132,13 @@ Additions and overrides for this repo:
   ported client types it correctly, which is why the mistake can no longer compile. Read
   `.prices[].amount.ticker` — `amount_quote.ticker` is the *quote* side (always the LPN, `USDC`)
   and reading it instead makes a hand-written `jq` diagnostic agree with the bug.
+- **Loans are lease contracts; from `opened` on only the `{"kind":{}}` query tells a loan from a
+  lease.** An
+  opening lease answers `opening_lease`, an opening loan `opening_loan` — there is no plain
+  `opening`. A loan reaches `opened` within 2-3 blocks of its open tx, so no test may expect to
+  observe `opening_loan`. Loans repay only in the LPN. Their position limits come from the
+  leaser's `loan_config`, their slippage bounds from `lease_config.max_slippages` (`loan_config`
+  has none).
 - **The CI workflow is manual-only and single-job.** Splitting prep from test would mean passing
   `.env` between jobs as an artifact, and it holds unarmored private keys; only `.runs/<RUN_ID>/` is uploaded.
 - **`.gitignore`'s `.*` matches `.github/**`,** so a *new* workflow file is invisible to

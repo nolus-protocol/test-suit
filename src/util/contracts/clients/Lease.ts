@@ -6,10 +6,11 @@ import { NolusWallet } from '../../nolus';
 import {
   changeClosePolicyMsg,
   closePositionLeaseMsg,
+  leaseKindMsg,
   leaseStateMsg,
   repayLeaseMsg,
 } from '../messages';
-import { Coin, LeaseStatus, Permille } from '../types';
+import type { Coin, LeaseStatus, Permille, PositionKind } from '../types';
 
 export class Lease {
   constructor(
@@ -21,6 +22,13 @@ export class Lease {
     return this.cosmWasmClient.queryContractSmart(
       this.contractAddress,
       leaseStateMsg(dueProjectionSecs),
+    );
+  }
+
+  async getKind(): Promise<PositionKind> {
+    return this.cosmWasmClient.queryContractSmart(
+      this.contractAddress,
+      leaseKindMsg(),
     );
   }
 
