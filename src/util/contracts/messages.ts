@@ -1,6 +1,12 @@
 // Query and execute messages, built to the nolus-money-market enum shapes.
 
-import { Coin, FeedPrices, LeaseConfig, Permille } from './types';
+import type {
+  Coin,
+  FeedPrices,
+  LeaseConfig,
+  LoanConfig,
+  Permille,
+} from './types';
 
 type Msg = Record<string, unknown>;
 
@@ -14,6 +20,9 @@ export const leaseStateMsg = (dueProjectionSecs?: number): Msg =>
   dueProjectionSecs === undefined
     ? { state: {} }
     : { state: { due_projection_secs: dueProjectionSecs } };
+
+/** `lease::api::query::QueryMsg::Kind` — a struct variant. */
+export const leaseKindMsg = (): Msg => ({ kind: {} });
 
 /** `lease::api::ExecuteMsg::Repay` — a tuple variant. */
 export const repayLeaseMsg = (): Msg => ({ repay: [] });
@@ -88,6 +97,19 @@ export const openLeaseMsg = (
   },
 });
 
+/** `leaser::msg::QueryMsg::QuoteLoan`. `max_ltv` is an `Option<Percent100>`; omitted when unset. */
+export const quoteLoanMsg = (collateral: Coin, maxLtv?: Permille): Msg => ({
+  quote_loan: {
+    collateral,
+    ...(maxLtv === undefined ? {} : { max_ltv: maxLtv }),
+  },
+});
+
+/** `leaser::msg::ExecuteMsg::OpenLoan`. The collateral is the one coin attached to the message. */
+export const openLoanMsg = (maxLtv?: Permille): Msg => ({
+  open_loan: maxLtv === undefined ? {} : { max_ltv: maxLtv },
+});
+
 /**
  * `leaser::msg::ExecuteMsg::ConfigLeases(LeaseConfigExternal)` — a newtype variant, so the
  * config is the payload directly. Permitted to the lease admin, which is why reconfiguring the
@@ -95,6 +117,11 @@ export const openLeaseMsg = (
  */
 export const configLeasesMsg = (config: LeaseConfig): Msg => ({
   config_leases: config,
+});
+
+/** `leaser::msg::ExecuteMsg::ConfigLoans(LoanConfig)` — replaces the whole loan configuration. */
+export const configLoansMsg = (config: LoanConfig): Msg => ({
+  config_loans: config,
 });
 
 /** `leaser::msg::SudoMsg::Config(LeaseConfigExternal)` — the same payload, reached by governance. */

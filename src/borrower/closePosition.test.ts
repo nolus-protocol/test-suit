@@ -14,6 +14,7 @@ import {
 import { runOrSkip } from '../util/testingRules';
 import {
   calcMinAllowablePaymentAmount,
+  closeOwnedPositions,
   openLease,
   returnAmountToTheMainAccount,
   waitLeaseInProgressToBeNull,
@@ -144,40 +145,7 @@ runOrSkip(process.env.TEST_BORROWER as string)(
     });
 
     afterAll(async () => {
-      const openPositions = await leaserInstance.getCurrentOpenLeasesByOwner(
-        borrowerWallet.address as string,
-      );
-      const failures: string[] = [];
-
-      for (const address of openPositions) {
-        try {
-          const position = new Lease(cosm, address);
-
-          await waitLeaseInProgressToBeNull(position);
-
-          if (!(await position.getLeaseStatus()).opened) {
-            continue;
-          }
-
-          await sendInitExecuteFeeTokens(
-            userWithBalanceWallet,
-            borrowerWallet.address as string,
-          );
-
-          await position.closePositionLease(borrowerWallet, customFees.exec);
-          await waitLeaseInProgressToBeNull(position);
-        } catch (error) {
-          failures.push(`${address}: ${(error as Error).message}`);
-        }
-      }
-
-      if (failures.length > 0) {
-        throw new Error(
-          `Could not close ${failures.length} of ${openPositions.length} position(s). The sweep ` +
-            `still records the owner, so the payouts can be recovered by hand:\n  ` +
-            failures.join('\n  '),
-        );
-      }
+      await closeOwnedPositions(leaserInstance, borrowerWallet);
     });
 
     test.skip('the lease admin closes a position regardless of the owner - should work as expected', async () => {

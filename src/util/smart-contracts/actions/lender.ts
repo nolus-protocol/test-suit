@@ -1,7 +1,7 @@
 import { getUser1Wallet } from '../../clients';
 import { customFees } from '../../utils';
 import { currencyTicker_To_IBC } from '../calculations';
-import { Leaser, Lpp } from '../../contracts';
+import type { Coin, Leaser, Lpp } from '../../contracts';
 
 const DEPOSIT_AMOUNT_LPP = '100000';
 
@@ -12,13 +12,11 @@ function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export async function provideEnoughLiquidity(
-  leaserInstance: Leaser,
+async function depositUntilQuoted(
   lppInstance: Lpp,
-  downpayment: string,
-  downpaymentCurrency: string,
-  leaseCurrency: string,
-) {
+  quote: () => Promise<unknown>,
+  request: string,
+): Promise<void> {
   const userWithBalanceWallet = await getUser1Wallet();
   const lppCurrencyToIBC = await currencyTicker_To_IBC(
     process.env.LPP_BASE_CURRENCY as string,
@@ -26,11 +24,7 @@ export async function provideEnoughLiquidity(
 
   for (let deposits = 0; deposits <= MAX_DEPOSITS; deposits++) {
     try {
-      await leaserInstance.leaseQuote(
-        downpayment,
-        downpaymentCurrency,
-        leaseCurrency,
-      );
+      await quote();
 
       return;
     } catch (error) {
@@ -42,10 +36,9 @@ export async function provideEnoughLiquidity(
 
       if (deposits === MAX_DEPOSITS) {
         throw new Error(
-          `The LPP still cannot quote a ${downpayment} ${downpaymentCurrency} downpayment into ` +
-            `${leaseCurrency} after ${MAX_DEPOSITS} deposits of ${DEPOSIT_AMOUNT_LPP}. Top the ` +
-            `LPP up by hand, or lower the downpayment — this stops here rather than depositing ` +
-            `the account dry.`,
+          `The LPP still cannot quote ${request} after ${MAX_DEPOSITS} deposits of ` +
+            `${DEPOSIT_AMOUNT_LPP}. Top the LPP up by hand, or lower the amount — this stops ` +
+            `here rather than depositing the account dry.`,
         );
       }
 
@@ -60,10 +53,9 @@ export async function provideEnoughLiquidity(
 
       if (held < BigInt(DEPOSIT_AMOUNT_LPP)) {
         throw new Error(
-          `The LPP cannot quote a ${downpayment} ${downpaymentCurrency} downpayment into ` +
-            `${leaseCurrency} for want of liquidity, and the main account holds ${held} of ` +
-            `${lppCurrencyToIBC} — less than the ${DEPOSIT_AMOUNT_LPP} one deposit costs. Fund ` +
-            `the account or top the LPP up by hand.`,
+          `The LPP cannot quote ${request} for want of liquidity, and the main account holds ` +
+            `${held} of ${lppCurrencyToIBC} — less than the ${DEPOSIT_AMOUNT_LPP} one deposit ` +
+            `costs. Fund the account or top the LPP up by hand.`,
         );
       }
 
@@ -72,4 +64,35 @@ export async function provideEnoughLiquidity(
       ]);
     }
   }
+}
+
+export async function provideEnoughLiquidity(
+  leaserInstance: Leaser,
+  lppInstance: Lpp,
+  downpayment: string,
+  downpaymentCurrency: string,
+  leaseCurrency: string,
+) {
+  await depositUntilQuoted(
+    lppInstance,
+    () =>
+      leaserInstance.leaseQuote(
+        downpayment,
+        downpaymentCurrency,
+        leaseCurrency,
+      ),
+    `a ${downpayment} ${downpaymentCurrency} downpayment into ${leaseCurrency}`,
+  );
+}
+
+export async function provideEnoughLoanLiquidity(
+  leaserInstance: Leaser,
+  lppInstance: Lpp,
+  collateral: Coin,
+) {
+  await depositUntilQuoted(
+    lppInstance,
+    () => leaserInstance.quoteLoan(collateral),
+    `a loan against ${collateral.amount} ${collateral.ticker}`,
+  );
 }

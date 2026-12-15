@@ -158,6 +158,13 @@ export interface LeaseConfig {
   max_slippages: MaxSlippages;
 }
 
+/** `leaser::msg::LoanConfig` — the payload of `ExecuteMsg::ConfigLoans`. */
+export interface LoanConfig {
+  interest_rate_margin: Permille;
+  position_spec: PositionSpec;
+  due_period: DurationNanos;
+}
+
 /**
  * `leaser::state::config::Config`. The four lease parameters live under `lease_config`; they
  * were flat (`lease_position_spec`, `lease_due_period`, …) before 0.9.x.
@@ -175,6 +182,8 @@ export interface LeaserConfigInfo {
   remote_lease_controller: string;
   expected_instance_ordinal: number;
   lease_config: LeaseConfig;
+  /** Absent while lending is off: the leaser then refuses every loan quote and open. */
+  loan_config?: LoanConfig;
 }
 
 /** `leaser::msg::ConfigResponse`. */
@@ -190,7 +199,18 @@ export interface LeaseApply {
   annual_interest_rate_margin: Permille;
 }
 
+/** `leaser::msg::LoanQuoteResponse`. Both coins are in the LPN. */
+export interface LoanQuote {
+  collateral_value: Coin;
+  borrow: Coin;
+  annual_interest_rate: Permille;
+  annual_interest_rate_margin: Permille;
+}
+
 // ---------------------------------------------------------------- lease state
+
+/** `lease::api::query::PositionKind` — what the `Kind` query answers. */
+export type PositionKind = 'lease' | 'loan';
 
 /**
  * `platform::remote::Account` — a `struct Account(String)` newtype, so the remote-chain address
@@ -239,6 +259,10 @@ export interface ClosePolicy {
 /** `lease::api::query::paid::ClosingTrx`. */
 export type PaidClosingTrx = 'transfer_in_init' | 'transfer_in_finish';
 
+type OpeningLoanTrx =
+  | 'open_lease'
+  | { transfer_out: { remote_lease: RemoteAccount } };
+
 /** `StateResponse::OpeningLease`. */
 export interface OpeningLeaseInfo {
   currency: string;
@@ -246,6 +270,14 @@ export interface OpeningLeaseInfo {
   loan: Coin;
   loan_interest_rate: Permille;
   in_progress: OpeningTrx;
+}
+
+interface OpeningLoanInfo {
+  collateral: Coin;
+  // The principal the customer is paid, in the LPN.
+  loan: Coin;
+  loan_interest_rate: Permille;
+  in_progress: OpeningLoanTrx;
 }
 
 /**
@@ -285,6 +317,7 @@ export interface OpenFailedLeaseInfo {
  */
 export interface LeaseStatus {
   opening_lease?: OpeningLeaseInfo;
+  opening_loan?: OpeningLoanInfo;
   opened?: OpenedLeaseInfo;
   paid?: PaidLeaseInfo;
   closing?: [];

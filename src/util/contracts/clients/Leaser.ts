@@ -4,12 +4,24 @@ import { StdFee } from '@cosmjs/stargate';
 import { NolusWallet } from '../../nolus';
 
 import {
+  configLeasesMsg,
+  configLoansMsg,
   currentOpenLeasesByOwnerMsg,
   leaseQuoteMsg,
   leaserConfigMsg,
   openLeaseMsg,
+  openLoanMsg,
+  quoteLoanMsg,
 } from '../messages';
-import { LeaseApply, LeaserConfig, Permille } from '../types';
+import type {
+  Coin,
+  LeaseApply,
+  LeaseConfig,
+  LeaserConfig,
+  LoanConfig,
+  LoanQuote,
+  Permille,
+} from '../types';
 
 export class Leaser {
   constructor(
@@ -43,6 +55,13 @@ export class Leaser {
     );
   }
 
+  async quoteLoan(collateral: Coin, maxLtv?: Permille): Promise<LoanQuote> {
+    return this.cosmWasmClient.queryContractSmart(
+      this.contractAddress,
+      quoteLoanMsg(collateral, maxLtv),
+    );
+  }
+
   async openLease(
     nolusWallet: NolusWallet,
     leaseCurrency: string,
@@ -56,6 +75,45 @@ export class Leaser {
       fee,
       undefined,
       fundCoin,
+    );
+  }
+
+  async openLoan(
+    nolusWallet: NolusWallet,
+    fundCoin: StargateCoin[],
+    fee: StdFee | 'auto' | number,
+    maxLtv?: Permille,
+  ): Promise<ExecuteResult> {
+    return nolusWallet.executeContract(
+      this.contractAddress,
+      openLoanMsg(maxLtv),
+      fee,
+      undefined,
+      fundCoin,
+    );
+  }
+
+  async configLeases(
+    nolusWallet: NolusWallet,
+    config: LeaseConfig,
+    fee: StdFee | 'auto' | number,
+  ): Promise<ExecuteResult> {
+    return nolusWallet.executeContract(
+      this.contractAddress,
+      configLeasesMsg(config),
+      fee,
+    );
+  }
+
+  async configLoans(
+    nolusWallet: NolusWallet,
+    config: LoanConfig,
+    fee: StdFee | 'auto' | number,
+  ): Promise<ExecuteResult> {
+    return nolusWallet.executeContract(
+      this.contractAddress,
+      configLoansMsg(config),
+      fee,
     );
   }
 }

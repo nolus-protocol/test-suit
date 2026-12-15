@@ -12,17 +12,21 @@ import {
   sleep,
   undefinedHandler,
 } from '../../../util/utils';
-import { currencyTicker_To_IBC } from '../calculations';
-import { provideEnoughLiquidity } from './lender';
+import {
+  currencyPriceObjToNumbers,
+  currencyTicker_To_IBC,
+} from '../calculations';
+import { provideEnoughLiquidity, provideEnoughLoanLiquidity } from './lender';
 import {
   getLeaseAddressFromOpenLeaseResponse,
+  getLeaseGroupCurrencies,
   getLeaseObligations,
 } from '../getters';
-import {
-  configLeasesMsg,
-  Lease,
+import { Lease, Leaser } from '../../contracts';
+import type {
+  Coin,
   LeaseConfig,
-  Leaser,
+  LoanConfig,
   Lpp,
   Oracle,
 } from '../../contracts';
@@ -97,7 +101,7 @@ export async function waitLeaseOpeningProcess(
       continue;
     }
 
-    const opening = fullState.opening_lease;
+    const opening = fullState.opening_lease ?? fullState.opening_loan;
 
     if (!opening) {
       console.log('Lease state - opened!');
@@ -169,6 +173,7 @@ export async function waitLeaseInProgressToBeNull(
     newState = JSON.stringify(
       fullState.opened?.status ??
         fullState.opening_lease?.in_progress ??
+        fullState.opening_loan?.in_progress ??
         fullState.paid?.in_progress ??
         (fullState.closing && 'closing'),
     );
@@ -239,6 +244,138 @@ export async function openLease(
   return getLeaseAddressFromOpenLeaseResponse(result);
 }
 
+/** Opens a loan against `collateral`, funded from the main account. Answers the lease address. */
+export async function openLoan(
+  leaserInstance: Leaser,
+  lppInstance: Lpp,
+  collateral: Coin,
+  borrowerWallet: NolusWallet,
+): Promise<string> {
+  const userWithBalanceWallet = await getUser1Wallet();
+  const collateralCoin = {
+    denom: await currencyTicker_To_IBC(collateral.ticker),
+    amount: collateral.amount,
+  };
+
+  await provideEnoughLoanLiquidity(leaserInstance, lppInstance, collateral);
+
+  await userWithBalanceWallet.transferAmount(
+    borrowerWallet.address as string,
+    [collateralCoin],
+    customFees.transfer,
+  );
+  await sendInitExecuteFeeTokens(
+    userWithBalanceWallet,
+    borrowerWallet.address as string,
+  );
+
+  const result = await leaserInstance.openLoan(
+    borrowerWallet,
+    [collateralCoin],
+    customFees.exec,
+  );
+
+  return getLeaseAddressFromOpenLeaseResponse(result);
+}
+
+/** The leaser's loan configuration; throws when lending is off. */
+export async function getLoanConfig(
+  leaserInstance: Leaser,
+): Promise<LoanConfig> {
+  const { loan_config } = (await leaserInstance.getLeaserConfig()).config;
+
+  if (loan_config === undefined) {
+    throw new Error(
+      'The leaser carries no loan configuration, so lending is off and no loan can be quoted ' +
+        'or opened.',
+    );
+  }
+
+  return loan_config;
+}
+
+/** A routine loan's collateral value, in loan `min_asset`s. */
+// ~3 LPN on the USDC protocol: a close of a third of it still clears the DEX's ~0.5 LPN floor.
+export const LOAN_COLLATERAL_IN_MIN_ASSETS = 12;
+
+/** The first registered lease currency; throws when there is none. */
+export async function getLoanCollateralCurrency(
+  oracleInstance: Oracle,
+): Promise<string> {
+  const [currency] = await getLeaseGroupCurrencies(oracleInstance);
+
+  if (currency === undefined) {
+    throw new Error(
+      'No registered lease currency can serve as loan collateral.',
+    );
+  }
+
+  return currency;
+}
+
+/** A coin of `currency` worth `lpnValue` LPN at the current oracle price. */
+export async function collateralWorth(
+  oracleInstance: Oracle,
+  currency: string,
+  lpnValue: number,
+): Promise<Coin> {
+  const { exact: currencyPerLPN } = currencyPriceObjToNumbers(
+    await oracleInstance.getBasePrice(currency),
+    0,
+  );
+
+  return {
+    amount: Math.trunc(lpnValue * currencyPerLPN).toString(),
+    ticker: currency,
+  };
+}
+
+/**
+ * Fully closes every position `ownerWallet` still holds open, once each has settled. Throws
+ * listing the ones it could not close.
+ */
+export async function closeOwnedPositions(
+  leaserInstance: Leaser,
+  ownerWallet: NolusWallet,
+): Promise<void> {
+  const cosm = await NolusClient.getInstance().getCosmWasmClient();
+  const userWithBalanceWallet = await getUser1Wallet();
+  const openPositions = await leaserInstance.getCurrentOpenLeasesByOwner(
+    ownerWallet.address as string,
+  );
+  const failures: string[] = [];
+
+  for (const address of openPositions) {
+    try {
+      const position = new Lease(cosm, address);
+
+      await waitLeaseInProgressToBeNull(position);
+
+      if (!(await position.getLeaseStatus()).opened) {
+        continue;
+      }
+
+      await sendInitExecuteFeeTokens(
+        userWithBalanceWallet,
+        ownerWallet.address as string,
+      );
+
+      await position.closePositionLease(ownerWallet, customFees.exec);
+      await waitLeaseInProgressToBeNull(position);
+    } catch (error) {
+      failures.push(`${address}: ${(error as Error).message}`);
+    }
+  }
+
+  if (failures.length > 0) {
+    throw new Error(
+      `Could not close ${failures.length} of ${openPositions.length} position(s). The sweep ` +
+        `still records the owner, so the payouts can be recovered by hand:\n  ` +
+        failures.join('\n  '),
+    );
+  }
+}
+
 export async function closeLease(
   leaseInstance: Lease,
   borrowerWallet: NolusWallet,
@@ -293,16 +430,20 @@ export async function closeLease(
   await returnAmountToTheMainAccount(borrowerWallet, leaseCurrencyToIBC);
 }
 
-export async function restoreLeaserConfig(
+async function restoreConfig<Config>(
   leaseAdminWallet: NolusWallet,
-  expected: LeaseConfig,
+  expected: Config,
+  read: (leaserInstance: Leaser) => Promise<Config | undefined>,
+  write: (
+    leaserInstance: Leaser,
+    leaseAdminWallet: NolusWallet,
+    config: Config,
+  ) => Promise<unknown>,
 ): Promise<boolean> {
   const cosm = await NolusClient.getInstance().getCosmWasmClient();
   const leaserInstance = new Leaser(cosm, process.env.LEASER_ADDRESS as string);
 
-  const current = (await leaserInstance.getLeaserConfig()).config.lease_config;
-
-  if (JSON.stringify(current) === JSON.stringify(expected)) {
+  if (JSON.stringify(await read(leaserInstance)) === JSON.stringify(expected)) {
     return false;
   }
 
@@ -312,11 +453,38 @@ export async function restoreLeaserConfig(
     leaseAdminWallet.address as string,
   );
 
-  await leaseAdminWallet.executeContract(
-    process.env.LEASER_ADDRESS as string,
-    configLeasesMsg(expected),
-    customFees.configs,
-  );
+  await write(leaserInstance, leaseAdminWallet, expected);
 
   return true;
+}
+
+export async function restoreLeaserConfig(
+  leaseAdminWallet: NolusWallet,
+  expected: LeaseConfig,
+): Promise<boolean> {
+  return await restoreConfig(
+    leaseAdminWallet,
+    expected,
+    async (leaserInstance) =>
+      (await leaserInstance.getLeaserConfig()).config.lease_config,
+    (leaserInstance, wallet, config) =>
+      leaserInstance.configLeases(wallet, config, customFees.configs),
+  );
+}
+
+/**
+ * Writes `expected` back as the leaser's loan configuration if it differs. Answers whether it had
+ * to.
+ */
+export async function restoreLoanConfig(
+  leaseAdminWallet: NolusWallet,
+  expected: LoanConfig,
+): Promise<boolean> {
+  return await restoreConfig(
+    leaseAdminWallet,
+    expected,
+    getLoanConfig,
+    (leaserInstance, wallet, config) =>
+      leaserInstance.configLoans(wallet, config, customFees.configs),
+  );
 }
