@@ -83,6 +83,12 @@ runOrSkip(process.env.TEST_BORROWER as string)(
       const downpaymentCurrency = process.env.LPP_BASE_CURRENCY as string;
       const leaseCurrency = (await getLeaseGroupCurrencies(oracleInstance))[0];
 
+      // The fee for the change below; `openLease` funds only the open's.
+      await sendInitExecuteFeeTokens(
+        userWithBalanceWallet,
+        borrowerWallet.address as string,
+      );
+
       const leaseAddress = await openLease(
         leaserInstance,
         lppInstance,
@@ -94,16 +100,17 @@ runOrSkip(process.env.TEST_BORROWER as string)(
 
       leaseInstance = new Lease(cosm, leaseAddress);
 
-      await sendInitExecuteFeeTokens(
-        userWithBalanceWallet,
-        borrowerWallet.address as string,
-      );
+      // No broadcast between the open and the change: the lease opens within ~5 blocks.
+      const changeWhileOpening = () =>
+        leaseInstance.changeClosePolicy(
+          borrowerWallet,
+          customFees.exec,
+          1000, // any values
+          1000,
+        );
 
-      await changeClosePolicyInvalidCases(
-        userWithBalanceWallet,
+      await expect(changeWhileOpening).rejects.toThrow(
         `The operation 'change close policy' is not supported in the current state`,
-        1000, // any values
-        1000,
       );
 
       await waitLeaseOpeningProcess(leaseInstance);
@@ -237,6 +244,10 @@ runOrSkip(process.env.TEST_BORROWER as string)(
     });
 
     test('try changing the closePolicy when the lease is closed - should produce an error', async () => {
+      await sendInitExecuteFeeTokens(
+        userWithBalanceWallet,
+        borrowerWallet.address as string,
+      );
       await leaseInstance.closePositionLease(borrowerWallet, customFees.exec);
 
       await waitLeaseInProgressToBeNull(leaseInstance);

@@ -97,11 +97,13 @@ export async function waitLeaseOpeningProcess(
       continue;
     }
 
-    if (!fullState.opening) {
+    const opening = fullState.opening_lease;
+
+    if (!opening) {
       console.log('Lease state - opened!');
       return;
     }
-    newState = JSON.stringify(fullState.opening.in_progress);
+    newState = JSON.stringify(opening.in_progress);
     console.log('Lease opening is in progress: ', newState);
   } while (Date.now() < deadline);
 
@@ -166,7 +168,7 @@ export async function waitLeaseInProgressToBeNull(
 
     newState = JSON.stringify(
       fullState.opened?.status ??
-        fullState.opening?.in_progress ??
+        fullState.opening_lease?.in_progress ??
         fullState.paid?.in_progress ??
         (fullState.closing && 'closing'),
     );
